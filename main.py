@@ -1,5 +1,10 @@
 from fastapi import FastAPI, Query
 from summarize_one import fetch_latest_unread, summarize_with_openai
+from db import init_db, save_summary, fetch_recent_summaries   
+import json
+
+# Initialize the database
+init_db()
 
 app = FastAPI(title="Email Summarizer Agent")
 
@@ -19,8 +24,20 @@ def summarize_latest(mode: str = Query("json", enum=["json", "text"])):
         return {"status": "no_unread_emails"}
     
     summary = summarize_with_openai(subject, sender, body, mode)
-    return {
-        "subject": subject,
-        "sender": sender,
-        "summary": summary,
-    }
+
+    # Optional: fetch the Gmail message id if you want to avoid duplicates later
+    gmail_id = None  # can wire this up next
+    row_id = save_summary(gmail_id=gmail_id, subject=subject, sender=sender, mode=mode, summary=summary)
+
+    return {"id": row_id, "subject": subject, "sender": sender, "mode": mode, "summary": summary}
+
+@app.get("/summaries")
+def list_summaries(limit: int = Query(10, ge=1, le=100), offset: int = Query(0, ge=0)):
+    rows = fetch_recent_summaries(limit=limit, offset=offset)
+    # Convert stored JSON/text to Python objects for convenience
+    for r in rows:
+        try:
+            r["summary"] = json.loads(r.pop("summary_json"))
+        except json.JSONDecodeError:
+            r["summary"] = r.pop("summary_json")  # was plain text
+    return {"items": rows, "limit": limit, "offset": offset}
