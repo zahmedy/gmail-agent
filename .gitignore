@@ -2,3 +2,4 @@ token.json
 .env
 .openai-key
 .venv312
+client_secret.json
