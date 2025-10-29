@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS summaries (
   created_at INTEGER            -- unix epoch seconds
 );
 CREATE INDEX IF NOT EXISTS idx_summaries_created ON summaries(created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_summaries_gmail
+    ON summaries(gmail_id)
+    WHERE gmail_id IS NOT NULL;
 """
 
 def get_conn() -> sqlite3.Connection:
@@ -30,7 +33,7 @@ def init_db() -> None:
 
 def save_summary(
     *,
-    gmail_id: Optional[str],
+    gmail_id: str,
     subject: str,
     sender: str,
     mode: str,
@@ -59,3 +62,18 @@ def fetch_recent_summaries(limit: int = 10, offset: int = 0):
             (int(limit), int(offset)),
         )
         return [dict(row) for row in cur.fetchall()]
+
+def get_summary_by_gmail_id(gmail_id: str):
+    if not gmail_id:
+        return None
+    with get_conn() as conn:
+        conn.row_factory = sqlite3.Row
+        cur = conn.execute(
+            """
+            SELECT id, gmail_id, subject, sender, mode, summary_json, created_at
+            FROM summaries WHERE gmail_id = ? LIMIT 1
+            """,
+            (gmail_id,),
+        )
+        row = cur.fetchone()
+        return dict(row) if row else None

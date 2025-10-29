@@ -1,6 +1,6 @@
 from fastapi import FastAPI, Query
 from summarize_one import fetch_latest_unread, summarize_with_openai
-from db import init_db, save_summary, fetch_recent_summaries   
+from db import init_db, save_summary, fetch_recent_summaries, get_summary_by_gmail_id   
 import json
 
 # Initialize the database
@@ -19,14 +19,23 @@ def summarize_latest(mode: str = Query("json", enum=["json", "text"])):
     mode='json' → structured output (function calling)
     mode='text' → plain bullet summary
     """
-    subject, sender, body = fetch_latest_unread()
+    gmail_id, subject, sender, body = fetch_latest_unread()
     if not body:
         return {"status": "no_unread_emails"}
     
+    # 1 check if we have email saved
+    existing = get_summary_by_gmail_id(gmail_id)
+    if existing:
+        try:
+            existing["summary"] = json.loads(existing.pop("summary_json"))
+        except json.JSONDecodeError:
+            existing["summary"] = existing.pop("summary_json")
+        return {"status": "already_summarized", **existing}
+    
+    # 2 Else summarize, save, return
     summary = summarize_with_openai(subject, sender, body, mode)
 
     # Optional: fetch the Gmail message id if you want to avoid duplicates later
-    gmail_id = None  # can wire this up next
     row_id = save_summary(gmail_id=gmail_id, subject=subject, sender=sender, mode=mode, summary=summary)
 
     return {"id": row_id, "subject": subject, "sender": sender, "mode": mode, "summary": summary}

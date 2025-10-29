@@ -43,17 +43,26 @@ def _extract_text_from_payload(payload) -> str:
 
 def fetch_latest_unread():
     svc = get_service()
-    res = svc.users().messages().list(userId="me", q="label:inbox is:unread", maxResults=1).execute()
+    res = svc.users().messages().list(
+        userId="me", 
+        q="label:inbox is:unread", 
+        maxResults=1
+    ).execute()
+
     msgs = res.get("messages", [])
     if not msgs:
-        return None, None, None
+        return None, None, None, None
     
+    gmail_id = msgs[0]["id"]
     msg = svc.users().messages().get(userId="me", id=msgs[0]["id"], format="full").execute()
     headers = {h["name"]: h["value"] for h in msg["payload"].get("headers", [])}
     subject = headers.get("Subject", "(no subject)")
     sender = headers.get("From", "(unknown)")
     body_text = _extract_text_from_payload(msg["payload"]) or msg.get("snippet", "")
-    return subject, sender, body_text
+
+    print(f"Fetched latest unread gmail_id: {gmail_id} email: {subject} from {sender}")
+    
+    return gmail_id, subject, sender, body_text
 
 def summarize_with_openai(subject: str, sender: str, body: str, mode: str = "json") -> dict | str:
     """
