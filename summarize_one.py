@@ -1,15 +1,28 @@
 from __future__ import annotations
-import base64, re
-from typing import Optional
+import base64, re, os, json
+
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build 
 from dotenv import load_dotenv
 from openai import OpenAI
 
+
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 
+# def get_service():
+#     creds = Credentials.from_authorized_user_file("token.json", SCOPES)
+#     return build("gmail", "v1", credentials=creds)
+
+
+
 def get_service():
-    creds = Credentials.from_authorized_user_file("token.json", SCOPES)
+    token_json = os.environ.get("GMAIL_TOKEN_JSON")
+    if token_json:
+        info = json.loads(token_json)
+        creds = Credentials.from_authorized_user_info(info, SCOPES)
+    else:
+        TOKEN_PATH = os.getenv("GMAIL_TOKEN_PATH", "/app/secure/token.json")
+        creds = Credentials.from_authorized_user_file(TOKEN_PATH, SCOPES)
     return build("gmail", "v1", credentials=creds)
 
 def _strip_html(html: str) -> str:
@@ -94,6 +107,7 @@ def summarize_with_openai(subject: str, sender: str, body: str, mode: str = "jso
     elif mode == "json":
         import json
 
+        print("Preparing function calling prompt...")
         load_dotenv()
         client = OpenAI()
 
@@ -122,7 +136,7 @@ def summarize_with_openai(subject: str, sender: str, body: str, mode: str = "jso
                 }
             }
         ]
-
+        print("Calling OpenAI with function calling...")
         resp = client.chat.completions.create(
             model="gpt-4o-mini",
             messages=[
