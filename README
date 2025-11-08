@@ -1,1 +1,266 @@
-### GMAIL SUMMARIZER ###
+# GMAIL SUMMARIZER
+
+> Automatic, privacy-first summarizer for your Gmail inbox — short, actionable summaries of long threads, meetings, and newsletters.
+
+---
+
+## What is this
+
+**Gmail Summarizer** pulls messages from a Gmail account and produces concise, human-friendly summaries (single-paragraph TL;DR, action items, and key people/dates). It's designed for power users and teams who want to scan and triage email faster.
+
+Key ideas:
+
+* Connect securely to Gmail via OAuth2 (no password storage).
+* Batch and prioritize threads (today, unread, starred, label-based).
+* Multiple summary styles: short TL;DR, bulleted action items, and detailed extract.
+* Configurable summarization backend (local model, hosted LLM, or rule-based fallback).
+
+---
+
+## Features
+
+* One-click OAuth connection to Gmail.
+* Per-thread summaries: TL;DR (1–2 lines), action items, decisions, and participants.
+* CLI + Web UI for browsing and exporting summaries.
+* Configurable policies: exclude labels, minimum thread length, max tokens.
+* Optional caching and ephemeral storage (does not persist raw message bodies by default).
+* Export to JSON/CSV or copy-to-clipboard.
+
+---
+
+## Table of contents
+
+1. Installation
+2. Gmail API setup
+3. Configuration
+4. Running (dev & prod)
+5. Usage examples
+6. Architecture
+7. Security & Privacy
+8. Deployment
+9. Testing
+10. Troubleshooting
+11. Contributing
+12. License
+
+---
+
+## 1) Installation
+
+### Requirements
+
+* Python 3.10+ (or as specified in `pyproject.toml` / `requirements.txt`)
+* Node 16+ (if using the bundled React UI)
+* `pip` and `npm` (or `yarn`)
+* A Gmail API OAuth client (see next section)
+
+### Quick start (backend-only)
+
+```bash
+git clone https://github.com/your-org/gmail-summarizer.git
+cd gmail-summarizer
+python -m venv .venv
+source .venv/bin/activate  # macOS / Linux
+.venv\Scripts\activate     # Windows
+pip install -r requirements.txt
+cp .env.example .env
+# Edit .env to add credentials (see "Gmail API setup" and "Configuration")
+
+# Run dev server
+python -m app.main
+```
+
+If you want the web UI:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+---
+
+## 2) Gmail API setup (OAuth 2.0)
+
+1. Go to the Google Cloud Console and create a new project.
+2. Enable the Gmail API for that project.
+3. Create OAuth 2.0 credentials (OAuth client ID) for a Web Application (or Desktop if you prefer).
+4. For local development, add `http://localhost:8000/oauth2callback` (or your callback) to the Authorized Redirect URIs.
+5. Download the JSON credentials and set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in your `.env` file. You can also set `GOOGLE_REDIRECT_URI` if needed.
+
+Permissions/scopes used:
+
+* `https://www.googleapis.com/auth/gmail.readonly` — read-only access to pull messages and threads.
+
+> **Important:** This app requests **read-only** Gmail access by default. If you need to modify messages or labels, explicitly add those scopes and warn users.
+
+---
+
+## 3) Configuration
+
+Configuration is driven by environment variables (see `.env.example`). Important values:
+
+* `GOOGLE_CLIENT_ID` — from Google Cloud Console
+* `GOOGLE_CLIENT_SECRET` — from Google Cloud Console
+* `GOOGLE_REDIRECT_URI` — e.g., `http://localhost:8000/oauth2callback`
+* `APP_ENV` — `development` or `production`
+* `SUMMARY_BACKEND` — `openai` / `local` / `extractive` etc.
+* `OPENAI_API_KEY` — if `SUMMARY_BACKEND=openai`
+* `MAX_SUMMARY_TOKENS` — maximum tokens/words for each summary
+* `EXCLUDE_LABELS` — comma-separated labels to ignore
+* `CACHE_TTL_SECONDS` — how long to keep ephemeral summaries in cache
+
+You can also configure per-user settings (preferred summary length, style) which the UI stores in a small profile table (not the raw message bodies).
+
+---
+
+## 4) Running
+
+### Development
+
+Start backend (default port 8000):
+
+```bash
+python -m app.main --dev
+```
+
+Open `http://localhost:3000` for the frontend dev server (if using the React UI).
+
+### Production (example with Docker)
+
+Build image:
+
+```bash
+docker build -t gmail-summarizer:latest .
+```
+
+Run with env file:
+
+```bash
+docker run --env-file .env -p 8000:8000 gmail-summarizer:latest
+```
+
+The container includes a background worker for fetching new threads periodically — configure frequency with `FETCH_INTERVAL_SECONDS`.
+
+---
+
+## 5) Usage examples
+
+### CLI
+
+Fetch and summarize unread threads:
+
+```bash
+python -m app.cli summarize --scope unread --style short
+```
+
+Save JSON summaries for the last 24 hours:
+
+```bash
+python -m app.cli export --since 24h --format json --out summaries_24h.json
+```
+
+### Web UI
+
+* Connect your Gmail account via the `Connect` button.
+* Browse `Unread`, `Starred`, `Newsletters` and see auto-generated summaries.
+* Click a thread to expand the summary, view action-items, or request a longer summary.
+
+### API
+
+* `GET /api/v1/summaries?scope=unread&limit=20` — returns JSON summaries
+* `POST /api/v1/summaries/recompute` — trigger recompute for a thread (requires auth)
+
+Authentication to the API is via session cookies created after OAuth handshake. For machine-to-machine usage, we support a service account-style flow with restricted scopes (advanced).
+
+---
+
+## 6) Architecture
+
+* **Frontend:** React (optional), small client that calls backend APIs.
+* **Backend:** Python FastAPI (or Flask) that handles OAuth, scheduling, and summarization pipeline.
+* **Summarizer:** Adapter pattern that can call one of multiple backends (OpenAI, Anthropic, local LLM, or an extractive rules engine).
+* **Storage:** Light DB (SQLite for single-user/dev, Postgres for multi-user) to store tokens, user prefs, metadata and caching. Raw message bodies are **not** persisted by default unless you opt into archiving.
+* **Worker:** Optional background worker (RQ, Celery, or APScheduler) for periodic fetch and summary recompute.
+
+---
+
+## 7) Security & Privacy
+
+* **Read-only by default.** The app uses `gmail.readonly` scope to avoid modifying user mail.
+* **Ephemeral processing.** Summaries are generated in memory; raw emails are not stored unless the `ARCHIVE_RAW_EMAILS=true` option is set.
+* **Encryption.** Store OAuth tokens encrypted at-rest (the repo includes a helper using `cryptography` library).
+* **Access controls.** If deploying for multiple users, enable per-user isolation and role-based access to exported data.
+* **Data retention.** Configure `CACHE_TTL_SECONDS` to limit how long summaries remain cached.
+
+Privacy best-practice suggestions are in `PRIVACY.md` (included in repo).
+
+---
+
+## 8) Deployment
+
+Production-grade deployment checklist:
+
+* Use Postgres and a managed secrets store for `GOOGLE_CLIENT_SECRET` / `OPENAI_API_KEY`.
+* Serve behind HTTPS with a real domain and correct OAuth redirect.
+* Add monitoring and rate-limit calls to the summarization backend to control costs.
+* Consider a serverless worker for the summarization step if you want burst processing with cost isolation.
+
+Example: deploy with Docker Compose (see `docker-compose.yml`) or to a cloud provider (Heroku, GCP Cloud Run, AWS ECS).
+
+---
+
+## 9) Testing
+
+Run unit tests:
+
+```bash
+pytest
+```
+
+Integration tests mock Gmail API via recorded fixtures (see `tests/fixtures/gmail_mock/`). You can regenerate fixtures by running the test helper while connected to a test Gmail account.
+
+---
+
+## 10) Troubleshooting
+
+**OAuth callback fails** — check `GOOGLE_REDIRECT_URI` in both the Cloud Console and `.env`.
+
+**Summaries are low-quality** — try increasing `MAX_SUMMARY_TOKENS`, switching summary backend, or adjusting prompt templates in `prompts/`.
+
+**API rate-limited** — enable exponential backoff on remote LLM calls, and cache results for identical threads.
+
+**App can't fetch messages** — ensure `gmail.readonly` scope was granted and tokens are valid; use the built-in token refresh helper.
+
+---
+
+## 11) Contributing
+
+Contributions welcome! Please follow this flow:
+
+1. Open an issue describing the feature/bug.
+2. Fork the repo and create a feature branch.
+3. Add tests for new behavior and ensure all tests pass.
+4. Submit a PR with a clear description and changelog entry.
+
+Check `CONTRIBUTING.md` for coding standards and local setup.
+
+---
+
+## 12) License
+
+This project is MIT-licensed. See `LICENSE` for details.
+
+---
+
+## Example summary output (JSON)
+
+```json
+{
+  "thread_id": "175a...",
+  "subject": "Re: Project X - next steps",
+  "tldr": "We agreed to finalize the spec by Nov 12; Alice will handle UI and Bob will handle backend. Meeting scheduled for Nov 10.",
+  "actions": [
+    {"who": "Alice", "action": "Design UI mockups", "due": "2025-11-12"},
+    {"who": "Bob", "action": "Prepare API schema"
+```
